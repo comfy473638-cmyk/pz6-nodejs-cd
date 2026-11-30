@@ -1,0 +1,90 @@
+name: Node.js CI/CD
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    outputs:
+      has_ec2: ${{ steps.check_ec2.outputs.has_ec2 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build project
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          test -f dist/index.js
+          node dist/index.js
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifact
+          path: dist/
+          if-no-files-found: error
+
+      - name: Check EC2 secrets
+        id: check_ec2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          if [ -n "$EC2_HOST" ] && [ -n "$EC2_USER" ]; then
+            echo "has_ec2=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ec2=false" >> "$GITHUB_OUTPUT"
+            echo "EC2_HOST/EC2_USER are not configured — skipping EC2 SSH deploy."
+          fi
+
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.outputs.has_ec2 == 'true'
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build-artifact
+          path: dist
+
+      - name: Checkout package files
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            package.json
+
+      - name: Decode SSH key
+        run: |
+          printf '%s' "${{ secrets.EC2_SSH_KEY_B64 }}" | tr -d '[:space:]' | base64 -d > key.pem
+          chmod 600 key.pem
+
+      - name: Copy files to EC2
+        run: |
+          ssh -o StrictHostKeyChecking=no -i key.pem ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} "mkdir -p ~/app"
+          scp -o StrictHostKeyChecking=no -i key.pem -r dist package.json ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/app
+
+      - name: Run app on EC2
+        run: |
+          ssh -o StrictHostKeyChecking=no -i key.pem ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} "cd ~/app && node dist/index.js"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f key.pem
