@@ -1,0 +1,13 @@
+{
+  "name": "nodejs-cd-practice",
+  "version": "1.0.0",
+  "description": "Node.js project with GitHub Actions CI and EC2 CD deployment",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "build": "esbuild index.js --bundle --platform=node --outfile=dist/index.js"
+  },
+  "dependencies": {
+    "esbuild": "^0.24.2"
+  }
+}
